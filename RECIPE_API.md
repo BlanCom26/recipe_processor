@@ -1,0 +1,62 @@
+# Local Recipe API
+
+Standalone API service for your normalized recipe dataset.
+
+## Why separate from your Home Assistant sidecar?
+
+Keep this service separate and call it from your sidecar:
+- avoids mixing recipe/search logic into HA weather/time endpoints
+- allows independent restart/deploy/versioning
+- easier to reuse from multiple local apps
+
+Your sidecar can proxy to this service if you want a single external API surface.
+
+## Start the API
+
+From this folder:
+
+```bash
+python3 services/recipe_api.py --host 0.0.0.0 --port 8787
+```
+
+With API key protection:
+
+```bash
+export RECIPE_API_KEY="replace-with-local-secret"
+python3 services/recipe_api.py --host 0.0.0.0 --port 8787
+```
+
+## Endpoints
+
+- `GET /health`
+- `GET /recipes?limit=25&offset=0&q=shrimp`
+- `GET /recipes/<recipe_id>`
+- `POST /search` with JSON body: `{"q":"harissa shrimp", "limit":10}`
+- `POST /reload` (reloads `structured/recipes.ndjson`)
+- `POST /ingest` (runs `scripts/recipe_pipeline.py`, then reloads)
+
+If API key is enabled, include header:
+
+`X-API-Key: <your_key>`
+
+## Flask sidecar call example
+
+```python
+import requests
+
+RECIPE_API = "http://192.168.1.50:8787"
+HEADERS = {"X-API-Key": "replace-with-local-secret"}
+
+def search_recipes(q: str):
+    r = requests.post(f"{RECIPE_API}/search", json={"q": q, "limit": 5}, headers=HEADERS, timeout=10)
+    r.raise_for_status()
+    return r.json()
+```
+
+## Quick local checks
+
+```bash
+curl http://127.0.0.1:8787/health
+curl -H "X-API-Key: replace-with-local-secret" "http://127.0.0.1:8787/recipes?limit=3&q=tacos"
+curl -H "X-API-Key: replace-with-local-secret" -X POST http://127.0.0.1:8787/search -H "Content-Type: application/json" -d '{"q":"harissa"}'
+```
