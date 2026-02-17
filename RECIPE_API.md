@@ -11,19 +11,30 @@ Keep this service separate and call it from your sidecar:
 
 Your sidecar can proxy to this service if you want a single external API surface.
 
+## Environment setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
+
 ## Start the API
 
 From this folder:
 
 ```bash
-python3 services/recipe_api.py --host 0.0.0.0 --port 8787
+source .venv/bin/activate
+python services/recipe_api.py --host 0.0.0.0 --port 8787
 ```
 
 With API key protection:
 
 ```bash
+source .venv/bin/activate
 export RECIPE_API_KEY="replace-with-local-secret"
-python3 services/recipe_api.py --host 0.0.0.0 --port 8787
+python services/recipe_api.py --host 0.0.0.0 --port 8787
 ```
 
 ## Endpoints
