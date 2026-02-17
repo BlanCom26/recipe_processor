@@ -17,10 +17,12 @@ import re
 import subprocess
 import sys
 import time
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 
 SUPPORTED_EXTENSIONS = {".docx", ".txt", ".gdoc"}
@@ -72,9 +74,34 @@ def read_docx_text(path: Path) -> str:
     cmd = ["textutil", "-convert", "txt", "-stdout", str(path)]
     try:
         out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
-    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
-        raise RuntimeError(f"Unable to convert DOCX via textutil: {path}") from exc
-    return out.decode("utf-8", errors="replace")
+        return out.decode("utf-8", errors="replace")
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        # Fallback for Linux hosts where macOS textutil is unavailable.
+        return read_docx_text_fallback(path)
+
+
+def read_docx_text_fallback(path: Path) -> str:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            xml = zf.read("word/document.xml")
+    except (FileNotFoundError, zipfile.BadZipFile, KeyError) as exc:
+        raise RuntimeError(f"Unable to parse DOCX: {path}") from exc
+
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise RuntimeError(f"Unable to parse DOCX XML: {path}") from exc
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    lines: list[str] = []
+    for para in root.findall(".//w:p", ns):
+        parts: list[str] = []
+        for text in para.findall(".//w:t", ns):
+            if text.text:
+                parts.append(text.text)
+        if parts:
+            lines.append("".join(parts))
+    return "\n".join(lines)
 
 
 def read_text_file(path: Path) -> str:
@@ -253,6 +280,7 @@ def load_state(state_path: Path) -> dict[str, Any]:
 
 
 def save_state(state_path: Path, state: dict[str, Any]) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 

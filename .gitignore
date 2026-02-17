@@ -12,6 +12,9 @@ env/
 
 # Local runtime artifacts
 *.log
+.env
+.env.*
+!.env.example
 
 # Generated pipeline output
 structured/
@@ -26,4 +29,3 @@ Greek Lemon-Dill Yogurt Sauce
 Neutral Turkey Meatballs
 Spicy Harissa Tomato Sauce
 Turkey Manwich Recipe
-

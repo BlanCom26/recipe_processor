@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, request, send_file
 
 
 DEFAULT_DATASET = "structured/recipes.ndjson"
@@ -22,6 +22,7 @@ DEFAULT_OUT = "structured"
 DEFAULT_PORT = 8787
 API_KEY_ENV = "RECIPE_API_KEY"
 HEADER_KEY = "X-API-Key"
+OPENAPI_PATH = Path(__file__).resolve().parent.parent / "openapi.yaml"
 
 
 def now_iso() -> str:
@@ -137,6 +138,7 @@ class RecipeStore:
         return [summarize_recipe(r, score=s) for s, r in scored[:limit]]
 
     def run_ingest(self) -> dict[str, Any]:
+        state_path = self.out_dir / ".pipeline_state.json"
         cmd = [
             "python3",
             str(self.pipeline_script),
@@ -144,6 +146,8 @@ class RecipeStore:
             str(self.source_dir),
             "--out",
             str(self.out_dir),
+            "--state",
+            str(state_path),
         ]
         proc = subprocess.run(
             cmd,
@@ -186,7 +190,7 @@ def create_app(store: RecipeStore, api_key: str | None) -> Flask:
     def enforce_api_key() -> None:
         if not api_key:
             return
-        if request.path == "/health":
+        if request.path in {"/", "/health", "/openapi.yaml"}:
             return
         supplied = request.headers.get(HEADER_KEY)
         if supplied != api_key:
@@ -195,6 +199,25 @@ def create_app(store: RecipeStore, api_key: str | None) -> Flask:
     @app.get("/health")
     def health() -> Any:
         return jsonify({"ok": True, "time_utc": now_iso(), **store.stats()})
+
+    @app.get("/")
+    def index() -> Any:
+        return jsonify(
+            {
+                "service": "recipe_processor_api",
+                "docs": "/openapi.yaml",
+                "health": "/health",
+                "list_recipes": "/recipes?limit=25&offset=0",
+                "search": {"method": "POST", "path": "/search", "body_example": {"q": "harissa shrimp", "limit": 10}},
+                "notes": "Most routes require X-API-Key when API key auth is enabled.",
+            }
+        )
+
+    @app.get("/openapi.yaml")
+    def openapi_spec() -> Any:
+        if not OPENAPI_PATH.exists():
+            abort(404, description="openapi.yaml not found")
+        return send_file(OPENAPI_PATH, mimetype="application/yaml")
 
     @app.get("/recipes")
     def list_recipes() -> Any:
@@ -247,25 +270,44 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
+def build_store(dataset: str, source: str, out: str, pipeline_script: str) -> RecipeStore:
     root = Path.cwd()
-    dataset_path = (root / args.dataset).resolve()
-    source_dir = (root / args.source).resolve()
-    out_dir = (root / args.out).resolve()
-    pipeline_script = (root / args.pipeline_script).resolve()
+    dataset_path = (root / dataset).resolve()
+    source_dir = (root / source).resolve()
+    out_dir = (root / out).resolve()
+    pipeline_script_path = (root / pipeline_script).resolve()
 
-    if not pipeline_script.exists():
-        raise FileNotFoundError(f"Missing pipeline script: {pipeline_script}")
+    if not pipeline_script_path.exists():
+        raise FileNotFoundError(f"Missing pipeline script: {pipeline_script_path}")
 
     store = RecipeStore(
         dataset_path=dataset_path,
         source_dir=source_dir,
         out_dir=out_dir,
-        pipeline_script=pipeline_script,
+        pipeline_script=pipeline_script_path,
     )
     store.load()
+    return store
 
+
+def app_from_env() -> Flask:
+    dataset = os.getenv("RECIPE_DATASET", DEFAULT_DATASET)
+    source = os.getenv("RECIPE_SOURCE", DEFAULT_SOURCE)
+    out = os.getenv("RECIPE_OUT", DEFAULT_OUT)
+    pipeline_script = os.getenv("RECIPE_PIPELINE_SCRIPT", "scripts/recipe_pipeline.py")
+    api_key = os.getenv(API_KEY_ENV)
+    store = build_store(dataset=dataset, source=source, out=out, pipeline_script=pipeline_script)
+    return create_app(store=store, api_key=api_key)
+
+
+def main() -> int:
+    args = parse_args()
+    store = build_store(
+        dataset=args.dataset,
+        source=args.source,
+        out=args.out,
+        pipeline_script=args.pipeline_script,
+    )
     api_key = args.api_key or os.getenv(API_KEY_ENV)
     app = create_app(store=store, api_key=api_key)
     app.run(host=args.host, port=args.port)

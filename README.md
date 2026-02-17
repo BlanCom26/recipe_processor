@@ -69,3 +69,46 @@ python -m pip install -r requirements.txt
 python scripts/recipe_pipeline.py --source "/srv/recipes/raw" --out "/srv/recipes/structured"
 python services/recipe_api.py --host 0.0.0.0 --port 8787 --source "/srv/recipes/raw" --out "/srv/recipes/structured" --dataset "/srv/recipes/structured/recipes.ndjson"
 ```
+
+## Systemd services on Pi (current setup)
+
+This Pi is configured with user services that keep data fresh and host the API on the local network:
+
+- `recipe-alt-refresh.timer` and `recipe-alt-refresh.service`:
+  - runs `rclone sync gdrive_alt: /home/garygnu/recipes_data_alt/raw`
+  - runs pipeline ingest into `/home/garygnu/recipes_data_alt/structured`
+- `recipe-api.service`:
+  - runs Gunicorn on `0.0.0.0:8787` (production-grade process model)
+  - serves dataset `/home/garygnu/recipes_data_alt/structured/recipes.ndjson`
+
+Useful commands:
+
+```bash
+systemctl --user status recipe-alt-refresh.timer --no-pager
+systemctl --user status recipe-api.service --no-pager
+systemctl --user restart recipe-api.service
+curl http://127.0.0.1:8787/health
+```
+
+On this Pi, LAN URL is:
+
+```text
+http://10.0.0.25:8787
+```
+
+Optional API key for LAN access control:
+
+- Edit `/home/garygnu/.config/recipe_processor/api.env`
+- Uncomment/set `RECIPE_API_KEY=...`
+- Restart service: `systemctl --user restart recipe-api.service`
+
+## Client dotenv (other computers)
+
+For sidecars/clients on your LAN, use:
+
+```env
+RECIPES_API_BASE_URL=http://10.0.0.25:8787
+RECIPES_API_KEY=
+```
+
+Template file in repo: `.env.example`

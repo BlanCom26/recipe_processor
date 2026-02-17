@@ -1,0 +1,377 @@
+openapi: 3.0.3
+info:
+  title: Recipe Processor API
+  version: 1.0.0
+  description: Local API for listing, searching, loading, and ingesting normalized recipes.
+servers:
+  - url: http://10.0.0.25:8787
+    description: Raspberry Pi LAN endpoint (example)
+  - url: http://127.0.0.1:8787
+    description: Localhost (same machine)
+security:
+  - ApiKeyAuth: []
+paths:
+  /health:
+    get:
+      summary: Health and dataset status
+      description: Returns service health and currently loaded dataset stats.
+      security: []
+      responses:
+        "200":
+          description: Health response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /recipes:
+    get:
+      summary: List recipe summaries
+      parameters:
+        - in: query
+          name: q
+          required: false
+          description: Optional substring/term search over indexed tokens.
+          schema:
+            type: string
+        - in: query
+          name: limit
+          required: false
+          description: Number of rows to return (1-200, default 25).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 25
+        - in: query
+          name: offset
+          required: false
+          description: Starting row offset (>= 0, default 0).
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: List of recipe summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecipeListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /recipes/{recipe_id}:
+    get:
+      summary: Get one full recipe
+      parameters:
+        - in: path
+          name: recipe_id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Full recipe record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Recipe"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: recipe_id not found
+          content:
+            text/html:
+              schema:
+                type: string
+  /search:
+    post:
+      summary: Search recipes by query
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+      responses:
+        "200":
+          description: Search results with overlap score
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          description: Missing or empty query
+          content:
+            text/html:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /reload:
+    post:
+      summary: Reload dataset from NDJSON
+      responses:
+        "200":
+          description: Dataset reloaded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReloadResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /ingest:
+    post:
+      summary: Run ingest pipeline and reload in-memory store
+      responses:
+        "200":
+          description: Ingest succeeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResponse"
+        "500":
+          description: Ingest failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngestResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  responses:
+    Unauthorized:
+      description: Missing or invalid API key
+      content:
+        text/html:
+          schema:
+            type: string
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - ok
+        - time_utc
+        - recipes
+        - loaded_at_utc
+        - dataset_path
+      properties:
+        ok:
+          type: boolean
+          example: true
+        time_utc:
+          type: string
+          format: date-time
+        recipes:
+          type: integer
+          example: 68
+        loaded_at_utc:
+          type: string
+          format: date-time
+          nullable: true
+        dataset_path:
+          type: string
+          example: /home/garygnu/recipes_data_alt/structured/recipes.ndjson
+    RecipeSummary:
+      type: object
+      required:
+        - recipe_id
+        - title
+        - servings
+        - total_time_text
+        - ingredient_count
+        - step_count
+        - source_file
+      properties:
+        recipe_id:
+          type: string
+          example: chicken_piccata_with_vegetables
+        title:
+          type: string
+          example: Chicken Piccata with vegetables
+        servings:
+          type: string
+          nullable: true
+        total_time_text:
+          type: string
+          nullable: true
+        ingredient_count:
+          type: integer
+          example: 12
+        step_count:
+          type: integer
+          example: 8
+        source_file:
+          type: string
+          nullable: true
+          example: Chicken Piccata with vegetables
+    RecipeSearchSummary:
+      allOf:
+        - $ref: "#/components/schemas/RecipeSummary"
+        - type: object
+          required:
+            - score
+          properties:
+            score:
+              type: integer
+              example: 3
+    RecipeListResponse:
+      type: object
+      required:
+        - count
+        - items
+      properties:
+        count:
+          type: integer
+          example: 25
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecipeSummary"
+    SearchRequest:
+      type: object
+      required:
+        - q
+      properties:
+        q:
+          type: string
+          minLength: 1
+          example: harissa shrimp
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+    SearchResponse:
+      type: object
+      required:
+        - count
+        - items
+      properties:
+        count:
+          type: integer
+          example: 5
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecipeSearchSummary"
+    RecipeSource:
+      type: object
+      required:
+        - file_name
+        - relative_path
+        - file_type
+        - sha256
+        - mtime_utc
+      properties:
+        file_name:
+          type: string
+        relative_path:
+          type: string
+        file_type:
+          type: string
+        sha256:
+          type: string
+        mtime_utc:
+          type: string
+          format: date-time
+        gdoc_id:
+          type: string
+          nullable: true
+    Recipe:
+      type: object
+      required:
+        - recipe_id
+        - title
+        - servings
+        - total_time_text
+        - ingredients
+        - steps
+        - notes
+        - source
+        - ingested_at_utc
+      properties:
+        recipe_id:
+          type: string
+        title:
+          type: string
+        servings:
+          type: string
+          nullable: true
+        total_time_text:
+          type: string
+          nullable: true
+        ingredients:
+          type: array
+          items:
+            type: string
+        steps:
+          type: array
+          items:
+            type: string
+        notes:
+          type: array
+          items:
+            type: string
+        source:
+          $ref: "#/components/schemas/RecipeSource"
+        ingested_at_utc:
+          type: string
+          format: date-time
+        parse_warning:
+          type: string
+          nullable: true
+    ReloadResponse:
+      type: object
+      required:
+        - ok
+        - recipes
+        - loaded_at_utc
+      properties:
+        ok:
+          type: boolean
+          example: true
+        recipes:
+          type: integer
+          example: 68
+        loaded_at_utc:
+          type: string
+          format: date-time
+          nullable: true
+    IngestResponse:
+      type: object
+      required:
+        - ok
+        - return_code
+        - stdout
+        - stderr
+        - recipes
+        - loaded_at_utc
+        - dataset_path
+      properties:
+        ok:
+          type: boolean
+        return_code:
+          type: integer
+          example: 0
+        stdout:
+          type: array
+          items:
+            type: string
+        stderr:
+          type: array
+          items:
+            type: string
+        recipes:
+          type: integer
+          example: 68
+        loaded_at_utc:
+          type: string
+          format: date-time
+          nullable: true
+        dataset_path:
+          type: string
